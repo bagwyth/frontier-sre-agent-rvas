@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- Allow running on a newer installed runtime (e.g. CI agents with only .NET 10). -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Reproduce the production memory envelope at test scale. In ca-food-api (1 GiB container)
+      the .NET GC heap hard limit (~75% of the container limit) is what threw
+      System.OutOfMemoryException after 75 cart adds. A 256 MiB heap keeps the test fast while
+      still exposing any per-request retention of large buffers.
+    -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="268435456" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GrubifyApi\GrubifyApi.csproj" />
+  </ItemGroup>
+
+</Project>
