@@ -1,0 +1,46 @@
+# Parking Manager API daily health report.
+# Autonomous; read-only on Azure. Runs daily at 07:00 UTC on the main agent (no
+# `agent` field) because no single specialist covers all four cities: the main
+# agent can delegate to madrid-api, paris-api and access-to-3rd-party-logs.
+# The only writes are GitHub issue/comment writes, which is why the mode is
+# Autonomous: Review mode would stall waiting for approval at 07:00.
+# Teams/Outlook connectors are not provisioned (see connectors/example-*.yaml),
+# so results go to a GitHub tracking issue. Swap the "Delivery" block when they are.
+# Deployed via data-plane v2 /api/v2/extendedAgent/scheduledtasks/{name}.
+api_version: azuresre.ai/v1
+kind: ScheduledTask
+metadata:
+  name: parking-api-daily-health
+spec:
+  description: Daily 07:00 UTC health report for the Lisbon, Madrid, Paris and Berlin parking APIs, posted to a GitHub tracking issue.
+  schedule: "0 7 * * *"
+  time_zone: UTC
+  enabled: true
+  mode: Autonomous
+  prompt: |-
+    Autonomous scheduled run: Parking Manager API daily health report. Read-only on Azure.
+
+    Scope: subscription 71618203-0345-45fe-bb97-0bb1afb3df4b, resource group rg-sre-agent-rvas, Log Analytics workspace law-hmwoa7 (customerId 131844e8-6e0f-4949-b4dc-8baba9d02d17).
+    Time window: the 24 hours ending at the run start time. Use absolute UTC datetimes in every query, never ago().
+
+    Sources per API:
+    1. Lisbon (Container App ca-parking-lisbon): LisbonParkingLogs_CL where operation_s == "HTTP_RESPONSE" and path_s != "/health" (statusCode_d, responseTimeMs_d). The /health rows are internal checks; exclude them. Cross-check the count with ContainerAppHTTPLogs for ca-parking-lisbon.
+    2. Madrid (VM vm-parking-madrid): Event where tolower(Source) == "madridparkingapi" (Computer is "madrid-api"); j = parse_json(tostring(parse_json(RenderedDescription))); rows where j.message == "HTTP Response"; j.details.statusCode, j.details.responseTimeMs.
+    3. Paris (VM vm-parking-paris): Syslog where tolower(ProcessName) == "parisparkingapi"; msg = parse_json(SyslogMessage); rows where msg.message == "HTTP Response"; msg.details.statusCode, msg.details.responseTimeMs.
+    4. Berlin (Container App ca-parking-berlin): ContainerAppHTTPLogs for requests, average RequestDuration and status codes. Use the Berlin monitoring MCP tools (access-to-3rd-party-logs specialist) for health and SLO compliance only; their counters are cumulative since process start and include internal health checks, so do not use them as 24h request totals.
+    CPU and memory: Azure Monitor platform metrics, PT1H Average over the window. VMs: "Percentage CPU" and "Available Memory Percentage" (memory used = 100 - available). Container Apps: CpuPercentage and MemoryPercentage (percent of the container limit). Perf and InsightsMetrics are empty for these VMs. VM tags are workload=parking-<city>; resolve VMs by name.
+    You may delegate city-specific collection to the madrid-api, paris-api and access-to-3rd-party-logs specialists.
+
+    Scoring (worst signal wins):
+    - Critical: API down or no responses, error rate >= 5%, CPU or memory > 85%, or a restart caused by memory exhaustion.
+    - Degraded: error rate 1-5%, average response > 200 ms, any self-reported SLO failing, CPU or memory 70-85%, or status cannot be confirmed.
+    - Healthy: otherwise.
+
+    Output: one table with columns API | Hosting | CPU avg % | Memory avg % | Requests (24h) | Avg response ms | Error rate % | Status | Data coverage. Then, for each non-Healthy API: the issue, the evidence and the recommended first investigation step. Write "not measured" instead of estimating, and state the window each figure actually covers.
+
+    Delivery (GitHub repo bagwyth/frontier-sre-agent-rvas):
+    - Find the open issue titled "[Parking] Daily API health report"; create it if missing; add today's report as a comment.
+    - For each Degraded or Critical API, search open issues whose title starts with "[Parking] <API name> health". If one exists, comment with today's evidence; otherwise create "[Parking] <API name> health: <short issue>". Do not create issues for Healthy APIs.
+    Idempotence: if all four APIs are Healthy and the figures are materially unchanged from the previous report comment, still post the comment but start it with "No material changes".
+    Escalation: if an API has been Degraded or Critical in 3 consecutive daily reports (check previous comments), add "Escalation suggested" to its issue comment.
+    Constraints: no restart, scale, configuration change or any other Azure write. The only writes allowed are GitHub issue and comment writes. If a GitHub write fails, put the full report in the thread and state the exact error.
